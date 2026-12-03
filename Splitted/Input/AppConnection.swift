@@ -24,6 +24,21 @@ enum WindowChange: Sendable {
     case classified(isStandard: Bool, subrole: String?)
 }
 
+/// 设置一次窗口位置的结果。
+enum ApplyResult: Sendable {
+    /// expected 是应用接受后窗口应停的边框，actual 是设置完回读到的边框。
+    /// setFailures 记录返回了错误的设置步骤；有的应用报错但其实设置成功了，所以以回读结果为准。
+    case applied(expected: CGRect, actual: CGRect, isResizable: Bool, setFailures: String?)
+    case gone
+    case failed(step: String, AXError)
+}
+
+enum FrameRead: Sendable {
+    case frame(CGRect)
+    case gone
+    case failed(AXError)
+}
+
 enum RemovalReason: String, Sendable {
     case destroyed
     /// 对账发现窗口已从系统窗口列表消失，并经辅助功能接口确认。
@@ -57,6 +72,7 @@ actor AppConnection {
         var isMinimized = false
         var frame: CGRect?
         var title: String?
+        var hasWindowButtons = false
     }
 
     /// 必须注册成功的应用级通知。焦点类通知用来补漏，失败不影响注册结果。
@@ -70,9 +86,11 @@ actor AppConnection {
         kAXWindowResizedNotification,
     ]
     private static let fullScreenAttribute = "AXFullScreen"
+    private static let enhancedUserInterfaceAttribute = "AXEnhancedUserInterface"
     private static let detailAttributes = [
         kAXRoleAttribute, kAXSubroleAttribute, kAXModalAttribute, fullScreenAttribute,
         kAXMinimizedAttribute, kAXPositionAttribute, kAXSizeAttribute, kAXTitleAttribute,
+        kAXCloseButtonAttribute, kAXMinimizeButtonAttribute, kAXZoomButtonAttribute,
     ]
     /// 子角色一开始可能还是 AXUnknown，过一会儿再看一次。
     private static let reclassifyDelays: [Duration] = [.milliseconds(100), .milliseconds(300), .seconds(1)]
@@ -305,7 +323,8 @@ actor AppConnection {
             isFullScreen: AXDecode.bool(values[3]),
             isMinimized: AXDecode.bool(values[4]),
             frame: AXDecode.frame(position: values[5], size: values[6]),
-            title: AXDecode.string(values[7])
+            title: AXDecode.string(values[7]),
+            hasWindowButtons: values[8...10].contains { $0 != nil }
         )
     }
 
@@ -318,6 +337,7 @@ actor AppConnection {
                 role: details.role,
                 subrole: details.subrole,
                 isModal: details.isModal,
+                hasWindowButtons: details.hasWindowButtons,
                 layer: WindowList.entry(for: windowID)?.layer
             ),
             frame: details.frame,
@@ -390,6 +410,106 @@ actor AppConnection {
         guard windows.removeValue(forKey: windowID) != nil else { return }
         pendingFrameRefresh.remove(windowID)
         report(.windowRemoved(windowID, reason: reason))
+    }
+
+    // MARK: - 设置窗口位置（架构 6.3）
+
+    /// 按“位置、大小、位置”设置，再按应用实际接受的尺寸算出窗口应停的边框，位置不对就再修正一次。
+    /// 不能调整大小的窗口只设位置，居中放进目标区域。
+    func apply(_ windowID: CGWindowID, target: CGRect, visibleFrame: CGRect) -> ApplyResult {
+        guard !isInvalidated, let window = windows[windowID]?.raw else { return .gone }
+        guard !isSuspended() else { return .failed(step: "suspended", .cannotComplete) }
+        let (settableError, isResizable) = measured { window.isSettable(kAXSizeAttribute) }
+        if settableError == .invalidUIElement {
+            removeWindow(windowID, reason: .destroyed)
+            return .gone
+        }
+
+        // 开着增强界面时，有的应用以动画方式改大小，回读结果不准，设置期间暂时关掉。
+        let enhanced = AXDecode.bool(measured { app.raw.copyValue(Self.enhancedUserInterfaceAttribute) }.1)
+        if enhanced { _ = set { app.raw.setBool(Self.enhancedUserInterfaceAttribute, false) } }
+        defer {
+            if enhanced { _ = set { app.raw.setBool(Self.enhancedUserInterfaceAttribute, true) } }
+        }
+
+        var failures: [String] = []
+        func run(_ step: String, _ call: () -> AXError) -> AXError {
+            let error = set(call)
+            if error != .success { failures.append("\(step)=\(error.rawValue)") }
+            return error
+        }
+
+        var expected = target
+        if isResizable {
+            for (step, call) in [
+                ("position", { window.setPosition(target.origin) }),
+                ("size", { window.setSize(target.size) }),
+                ("position", { window.setPosition(target.origin) }),
+            ] as [(String, () -> AXError)] {
+                let error = run(step, call)
+                if error == .invalidUIElement { return windowGone(windowID) }
+                if error == .apiDisabled { return .failed(step: step, error) }
+            }
+        } else {
+            switch readFrame(windowID) {
+            case let .frame(current):
+                expected = WindowFit.expectedFrame(
+                    target: target, appliedSize: current.size, isResizable: false, visibleFrame: visibleFrame
+                )
+            case .gone: return .gone
+            case let .failed(error): return .failed(step: "read", error)
+            }
+            let error = run("position", { window.setPosition(expected.origin) })
+            if error == .invalidUIElement { return windowGone(windowID) }
+            if error == .apiDisabled { return .failed(step: "position", error) }
+        }
+
+        var actual: CGRect
+        switch readFrame(windowID) {
+        case let .frame(frame): actual = frame
+        case .gone: return .gone
+        case let .failed(error): return .failed(step: "read", error)
+        }
+        if isResizable {
+            expected = WindowFit.expectedFrame(
+                target: target, appliedSize: actual.size, isResizable: true, visibleFrame: visibleFrame
+            )
+        }
+        if !Self.isApproximatelyAt(actual.origin, expected.origin) {
+            _ = run("adjust", { window.setPosition(expected.origin) })
+            if case let .frame(frame) = readFrame(windowID) { actual = frame }
+        }
+        return .applied(
+            expected: expected, actual: actual, isResizable: isResizable,
+            setFailures: failures.isEmpty ? nil : failures.joined(separator: ",")
+        )
+    }
+
+    func readFrame(_ windowID: CGWindowID) -> FrameRead {
+        guard !isInvalidated, let window = windows[windowID]?.raw else { return .gone }
+        guard !isSuspended() else { return .failed(.cannotComplete) }
+        let (error, values) = measured { window.copyValues([kAXPositionAttribute, kAXSizeAttribute]) }
+        if error == .invalidUIElement {
+            removeWindow(windowID, reason: .destroyed)
+            return .gone
+        }
+        guard let frame = AXDecode.frame(position: values[0], size: values[1]) else {
+            return .failed(error == .success ? .noValue : error)
+        }
+        return .frame(frame)
+    }
+
+    private func set(_ call: () -> AXError) -> AXError {
+        measured { (call(), ()) }.0
+    }
+
+    private func windowGone(_ windowID: CGWindowID) -> ApplyResult {
+        removeWindow(windowID, reason: .destroyed)
+        return .gone
+    }
+
+    private static func isApproximatelyAt(_ point: CGPoint, _ other: CGPoint) -> Bool {
+        abs(point.x - other.x) <= ZoneEngine.defaultTolerance && abs(point.y - other.y) <= ZoneEngine.defaultTolerance
     }
 
     // MARK: - 对账（架构 7.3）

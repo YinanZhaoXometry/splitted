@@ -36,11 +36,11 @@ splitted/
 ├── Splitted.xcodeproj
 ├── Splitted/                       应用本体，依赖系统接口
 │   ├── App/                        启动、菜单栏、各模块的组装
-│   ├── Input/                      EventTap、WorkspaceMonitor、AXObserverHub
+│   ├── Input/                      EventTap、WorkspaceMonitor、AXObserverHub、AppConnection、Reconciler
 │   ├── Windows/                    WindowRegistry、WindowMover、AX 调用封装
 │   ├── Placement/                  DragSession、AutoPlacer
 │   ├── UI/                         ZoneOverlay、LayoutEditor、设置、权限引导
-│   └── Support/                    Diagnostics、Permissions、DisplayCatalog
+│   └── Support/                    Diagnostics、Permissions、DisplayCatalog、LayoutStore
 ├── Packages/SplittedCore/          纯逻辑，不依赖 AppKit 和系统窗口接口
 │   ├── Sources/SplittedCore/       几何、分区、布局、ZoneEngine、编辑规则、存储格式
 │   └── Tests/SplittedCoreTests/
@@ -181,13 +181,14 @@ struct TrackedWindow {
     var isFullScreen: Bool
     let isNew: Bool                 // 见 6.1 第 2 点
     let firstSeen: ContinuousClock.Instant
-    var snap: SnapState             // M3 加入
+    var snap: SnapState
 }
 
 enum SnapState {
     case unsnapped
-    /// targetFrame 用全局坐标（左上角原点），zoneIDs 可以有多个（跨区）。
-    case snapped(displayKey: String, zoneIDs: Set<Zone.ID>, targetFrame: CGRect)
+    /// 坐标都是全局坐标（左上角原点）。zoneIDs 可以有多个（跨区）；zoneFrame 是这些分区吸附时的外接矩形，
+    /// 用来在布局或可用区域变化后核对；targetFrame 是应用接受后窗口应停的边框，见 4.3。
+    case snapped(displayKey: String, zoneIDs: Set<Zone.ID>, zoneFrame: CGRect, targetFrame: CGRect)
 }
 ```
 
@@ -197,7 +198,9 @@ enum SnapState {
 
 “哪些分区被占用”不存成状态，而是每次需要时由 `ZoneEngine` 现算：输入当前布局和所有 `snapped` 且可见的窗口的实际位置，输出被占用的分区集合。这样就不会出现“窗口早关了但分区还标着占用”这种状态不同步的问题。
 
-判断时拿窗口的实际边框和吸附时记录的 `targetFrame` 比，而不是和分区边框比。应用限制了窗口尺寸时（字符网格、最小尺寸、不能调整大小），`WindowMover` 把 `ZoneEngine.fittedFrame` 的结果记为 `targetFrame`，这类窗口才能被算作占用。代价是布局或可用区域变化后 `targetFrame` 会过时，所以保存布局、Dock 或分辨率变化后，应用要重新核对每个吸附窗口，不再对得上的标为 `unsnapped`。
+判断时拿窗口的实际边框和吸附时记录的 `targetFrame` 比，而不是和分区边框比。应用限制了窗口尺寸时（字符网格、最小尺寸、不能调整大小），`WindowMover` 把 `ZoneEngine.fittedFrame` 的结果记为 `targetFrame`，这类窗口才能被算作占用。代价是布局或可用区域变化后 `targetFrame` 会过时，所以 `layouts.json` 被改过、或者收到 `didChangeScreenParametersNotification`（Dock、分辨率、显示器变化）后，`AutoPlacer.revalidate` 逐个核对吸附窗口：它的分区都还在、外接矩形仍等于 `zoneFrame` 的保留，否则标为 `unsnapped`；然后把正好停在新分区里的窗口登记为吸附。
+
+“可见”的判断和实际边框分开取：是否在当前桌面上看系统窗口列表的 `isOnScreen`；实际边框用登记表里的 `frame`。刚设置完位置的几毫秒里，窗口列表和移动通知都还是旧边框，`WindowMover` 每次回读后直接把结果写进登记表，紧接着分配的下一个窗口才能看到它已占用分区（实测连续新建 4 个窗口时，不这样做会全部落进同一个分区）。
 
 ## 5. 核心逻辑：`ZoneEngine`
 
@@ -237,6 +240,8 @@ enum ZoneEngine {
 
 全局坐标和 AppKit 坐标的换算是同一包里的 `ScreenCoordinates.flip`，应用里只有 `DisplayCatalog` 调用它。
 
+自动归位用到的组合判断也在这个包的 `Placement.swift` 里：`AutoPlacement.decide`（新窗口要不要归位、去哪个分区、为什么不处理）、`AutoPlacement.adoption`（启动时识别已吸附的窗口）、`AutoPlacement.isSnapStillValid`（布局变化后核对吸附记录）、`WindowFit`（见 6.3）和 `SnapVerifier`（见 7.2）。PRD 4.4、4.5 的验收场景在 `PlacementTests` 里按顺序模拟了一遍。
+
 布局编辑器的规则（新建、删除后重新编号、交换优先级、设为最高或最低、边缘对齐、最小尺寸、16 个上限、修复读进来的布局）和四个模板放在同一个包的 `LayoutEditing`、`LayoutTemplate` 里，同样是纯函数。几何部分用编辑坐标：以可用区域左上角为原点、单位 pt，保存时再换成比例坐标。右键“设为最高优先级”是把它挪到第 1、其余顺延，和点击数字时的“互换”不同。
 
 ## 6. 关键流程
@@ -267,7 +272,7 @@ sequenceDiagram
 
 1. **先注册监听，再枚举窗口**。给应用注册 `AXObserver` 成功后，立即读一遍它的 `kAXWindowsAttribute`。这样即使窗口在注册完成前就已经创建，也不会漏掉。实测应用启动通知通常晚于首个窗口出现，所以冷启动时首个窗口大多是靠这次枚举发现的。
 2. **判断新窗口**：跟踪开始时记下系统窗口列表里所有窗口的编号（包括其他桌面上和最小化的窗口），之后登记的窗口不在这份名单里，就是新窗口。窗口编号由窗口服务器分配、不会重复，这样不必比较窗口出现时间和应用启动时间，从其他桌面切回来时露出的旧窗口也不会被误当成新窗口。
-3. **判断标准窗口**：`AXRole` 为 `AXWindow`、`AXSubrole` 为 `AXStandardWindow`、不是模态窗口、窗口层级为 0。全屏是窗口会进出的状态，单独记录；拖动吸附和自动归位只处理“标准且不在全屏”的窗口。子角色在窗口刚创建时可能还是 `AXUnknown`，不是标准窗口的会在 100、300、1000 毫秒后各再判断一次。
+3. **判断标准窗口**：`AXRole` 为 `AXWindow`、`AXSubrole` 为 `AXStandardWindow`、不是模态窗口、有关闭、最小化、缩放按钮中的至少一个、窗口层级为 0。按钮这一条是 M3 实测加的：TextEdit 启动时的“打开”面板（`AXIdentifier` 为 `open-panel`）子角色也是标准窗口，但三个按钮都没有。全屏是窗口会进出的状态，单独记录；拖动吸附和自动归位只处理“标准且不在全屏”的窗口。子角色在窗口刚创建时可能还是 `AXUnknown`，不是标准窗口的会在 100、300、1000 毫秒后各再判断一次。
 4. **发现新窗口的通知**：应用新开窗口时，焦点窗口变化和主窗口变化通知通常先于窗口创建通知到达，三者都用来登记窗口，以先到的为准。
 5. **全局只有一个归位队列**。同一时刻出现多个新窗口时（例如应用恢复了 3 个窗口），按出现顺序逐个分配，每分配一个就重新计算占用，避免几个窗口抢到同一个分区。
 
@@ -303,8 +308,12 @@ stateDiagram-v2
 1. 把目标区域从比例坐标换算成全局坐标。辅助功能接口和窗口列表用左上角原点、以主显示器为基准的坐标，`NSScreen` 用左下角原点，两者的换算只在 `ZoneEngine.frame` 和 `DisplayCatalog` 里做，其他地方不碰。
 2. 如果应用开启了 `AXEnhancedUserInterface`（常见于开过旁白或某些辅助工具的情况），暂时关掉，设完再恢复。它会让某些应用以动画方式改大小，导致结果不准。
 3. 按“位置、大小、位置”的顺序设置。先移位置，避免窗口放大时撞到屏幕边缘被系统挡住；最后再设一次位置，修正应用在改大小时自己挪动的偏差。
-4. 不能调整大小的窗口只设位置，居中放进目标区域。
-5. 进入校验期，见 7.2。
+4. 不能调整大小的窗口（`kAXSizeAttribute` 不可写）只设位置，居中放进目标区域。
+5. 回读实际边框，用 `WindowFit.expectedFrame` 按应用接受的尺寸算出窗口应停的边框：尺寸误差在 2 pt 内就是目标区域，否则是 `ZoneEngine.fittedFrame` 的结果。位置不对就再设一次位置。这个边框记为 `targetFrame`。
+6. 设置时返回错误的步骤只记进日志，不算失败：有的应用报错但其实设置成功了，以回读结果为准。窗口已失效（`invalidUIElement`）或回读失败才算失败。
+7. 进入校验期，见 7.2。
+
+以上辅助功能调用都在窗口所属应用的 `AppConnection` 上执行（`apply`、`readFrame` 两个方法），`WindowMover` 本身在主线程上，只负责安排和记账。
 
 ## 7. 稳定性设计
 
@@ -324,8 +333,12 @@ stateDiagram-v2
 设置完窗口位置后，在 50、150、400、800、1500 毫秒各回读一次实际位置和大小：
 
 - 误差在 2 pt 以内：通过。
-- 超出误差，并且用户在这段时间没有按下鼠标操作这个窗口：重新设置，最多 3 次。
+- 超出误差，并且用户在这段时间没有按下鼠标操作这个窗口：重新设置，最多 3 次。回读点按第一次设置的时间算，重新设置不会让校验期变长；在最后一个回读点上重新设置的，再等 150 毫秒确认一次。
 - 3 次后仍不一致：接受实际结果，把窗口标为 `unsnapped`，记一条日志，写明目标和实际边框。
+- 超出误差，但上次设置以来用户在窗口的目标边框或实际边框里按下过鼠标：停止校验，标为 `unsnapped`，不和用户抢。M4 之前用 `NSEvent` 的全局鼠标监听（`MouseActivity`）判断，M4 改用 `EventTap`。
+- 回读失败（例如应用超时）：跳过这一次，等下一个回读点。
+
+状态机是 `SplittedCore` 里的 `SnapVerifier`，有单元测试。
 
 这解决的是应用在窗口出现后自己恢复上次位置、覆盖吸附结果的问题，常见于 Electron 应用和会记住窗口位置的应用。
 

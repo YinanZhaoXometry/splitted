@@ -39,11 +39,13 @@ public enum WindowClassifier {
     public static let standardRole = "AXWindow"
     public static let standardSubrole = "AXStandardWindow"
 
-    /// layer 为 nil 表示窗口还没出现在系统窗口列表里，这时不以层级否决。
-    public static func isStandard(role: String?, subrole: String?, isModal: Bool, layer: Int?) -> Bool {
+    /// hasWindowButtons：有关闭、最小化、缩放按钮中的至少一个。“打开”面板这类窗口子角色也是标准窗口，
+    /// 但三个按钮都没有。layer 为 nil 表示窗口还没出现在系统窗口列表里，这时不以层级否决。
+    public static func isStandard(role: String?, subrole: String?, isModal: Bool, hasWindowButtons: Bool, layer: Int?) -> Bool {
         role == standardRole
             && subrole == standardSubrole
             && !isModal
+            && hasWindowButtons
             && (layer ?? 0) == 0
     }
 }

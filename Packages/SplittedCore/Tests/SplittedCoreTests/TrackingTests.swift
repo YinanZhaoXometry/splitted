@@ -4,31 +4,38 @@ import Testing
 
 @Suite struct WindowClassifierTests {
     @Test func acceptsAPlainDocumentWindow() {
-        #expect(WindowClassifier.isStandard(role: "AXWindow", subrole: "AXStandardWindow", isModal: false, layer: 0))
+        #expect(WindowClassifier.isStandard(role: "AXWindow", subrole: "AXStandardWindow", isModal: false, hasWindowButtons: true, layer: 0))
     }
 
     @Test func rejectsDialogsPanelsAndFloatingWindows() {
-        #expect(!WindowClassifier.isStandard(role: "AXWindow", subrole: "AXDialog", isModal: false, layer: 0))
-        #expect(!WindowClassifier.isStandard(role: "AXWindow", subrole: "AXFloatingWindow", isModal: false, layer: 0))
-        #expect(!WindowClassifier.isStandard(role: "AXWindow", subrole: "AXSystemDialog", isModal: false, layer: 0))
-        #expect(!WindowClassifier.isStandard(role: "AXSheet", subrole: nil, isModal: false, layer: 0))
+        #expect(!WindowClassifier.isStandard(role: "AXWindow", subrole: "AXDialog", isModal: false, hasWindowButtons: true, layer: 0))
+        #expect(!WindowClassifier.isStandard(role: "AXWindow", subrole: "AXFloatingWindow", isModal: false, hasWindowButtons: true, layer: 0))
+        #expect(!WindowClassifier.isStandard(role: "AXWindow", subrole: "AXSystemDialog", isModal: false, hasWindowButtons: true, layer: 0))
+        #expect(!WindowClassifier.isStandard(role: "AXSheet", subrole: nil, isModal: false, hasWindowButtons: true, layer: 0))
     }
 
     @Test func rejectsWindowsWhoseSubroleIsNotReadyYet() {
-        #expect(!WindowClassifier.isStandard(role: "AXWindow", subrole: "AXUnknown", isModal: false, layer: 0))
-        #expect(!WindowClassifier.isStandard(role: "AXWindow", subrole: nil, isModal: false, layer: 0))
+        #expect(!WindowClassifier.isStandard(role: "AXWindow", subrole: "AXUnknown", isModal: false, hasWindowButtons: true, layer: 0))
+        #expect(!WindowClassifier.isStandard(role: "AXWindow", subrole: nil, isModal: false, hasWindowButtons: true, layer: 0))
+    }
+
+    /// TextEdit 启动时的“打开”面板：子角色是标准窗口，但没有关闭、最小化、缩放按钮。
+    @Test func rejectsPanelsWithoutWindowButtons() {
+        #expect(!WindowClassifier.isStandard(
+            role: "AXWindow", subrole: "AXStandardWindow", isModal: false, hasWindowButtons: false, layer: 0
+        ))
     }
 
     @Test func rejectsModalWindows() {
-        #expect(!WindowClassifier.isStandard(role: "AXWindow", subrole: "AXStandardWindow", isModal: true, layer: 0))
+        #expect(!WindowClassifier.isStandard(role: "AXWindow", subrole: "AXStandardWindow", isModal: true, hasWindowButtons: true, layer: 0))
     }
 
     @Test func rejectsWindowsAboveTheNormalLayer() {
-        #expect(!WindowClassifier.isStandard(role: "AXWindow", subrole: "AXStandardWindow", isModal: false, layer: 3))
+        #expect(!WindowClassifier.isStandard(role: "AXWindow", subrole: "AXStandardWindow", isModal: false, hasWindowButtons: true, layer: 3))
     }
 
     @Test func doesNotRejectWindowsMissingFromTheWindowListYet() {
-        #expect(WindowClassifier.isStandard(role: "AXWindow", subrole: "AXStandardWindow", isModal: false, layer: nil))
+        #expect(WindowClassifier.isStandard(role: "AXWindow", subrole: "AXStandardWindow", isModal: false, hasWindowButtons: true, layer: nil))
     }
 }
 

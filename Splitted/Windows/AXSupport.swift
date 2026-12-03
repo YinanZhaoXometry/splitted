@@ -54,6 +54,28 @@ extension AXUIElement {
         let error = AXUIElementCopyAttributeValue(self, attribute as CFString, &value)
         return (error, value)
     }
+
+    func isSettable(_ attribute: String) -> (AXError, Bool) {
+        var settable: DarwinBoolean = false
+        let error = AXUIElementIsAttributeSettable(self, attribute as CFString, &settable)
+        return (error, error == .success && settable.boolValue)
+    }
+
+    func setPosition(_ point: CGPoint) -> AXError {
+        var point = point
+        guard let value = AXValueCreate(.cgPoint, &point) else { return .illegalArgument }
+        return AXUIElementSetAttributeValue(self, kAXPositionAttribute as CFString, value)
+    }
+
+    func setSize(_ size: CGSize) -> AXError {
+        var size = size
+        guard let value = AXValueCreate(.cgSize, &size) else { return .illegalArgument }
+        return AXUIElementSetAttributeValue(self, kAXSizeAttribute as CFString, value)
+    }
+
+    func setBool(_ attribute: String, _ value: Bool) -> AXError {
+        AXUIElementSetAttributeValue(self, attribute as CFString, value as CFBoolean)
+    }
 }
 
 enum AXDecode {

@@ -1,23 +1,35 @@
 import AppKit
 import ApplicationServices
 
-/// 窗口跟踪（M2）的组装：应用监听、辅助功能监听、对账和窗口登记。有辅助功能授权时运行。
+/// 窗口跟踪（M2）和自动归位（M3）的组装：应用监听、辅助功能监听、对账、窗口登记、归位和吸附校验。
+/// 有辅助功能授权时运行。
 @MainActor
 final class WindowTracker {
     let registry = WindowRegistry()
     /// 某次辅助功能调用返回 `apiDisabled`，说明授权已被撤销。
     var onAccessibilityDisabled: (() -> Void)?
+    /// 没有暂停、自动归位开着。
+    var isAutoPlaceEnabled: () -> Bool {
+        get { placer.isEnabled }
+        set { placer.isEnabled = newValue }
+    }
 
     private let hub = AXObserverHub()
     private let workspace = WorkspaceMonitor()
+    private let mouse = MouseActivity()
+    private let layouts: LayoutStore
     private lazy var reconciler = Reconciler(registry: registry, hub: hub) { [weak self] app in
         self?.hub.track(app, reason: "reconciler")
     }
+    private lazy var mover = WindowMover(registry: registry, mouse: mouse)
+    private lazy var placer = AutoPlacer(registry: registry, hub: hub, mover: mover, layouts: layouts, mouse: mouse)
     /// 跟踪开始时窗口列表里已有的窗口，包括其他桌面上和最小化的。不在其中的窗口才是新窗口。
     private var baseline: Set<CGWindowID> = []
+    private var screenObserver: NSObjectProtocol?
     private(set) var isRunning = false
 
-    init() {
+    init(layouts: LayoutStore) {
+        self.layouts = layouts
         workspace.onAppeared = { [weak self] app, reason in
             self?.hub.track(app, reason: reason)
         }
@@ -42,6 +54,18 @@ final class WindowTracker {
         Diagnostics.record("tracking.started", [
             "baselineWindows": baseline.count, "privateWindowID": WindowIdentity.isPrivateAPIAvailable,
         ])
+        for display in DisplayCatalog.current() {
+            Diagnostics.record("display.detected", [
+                "key": display.key, "frame": display.frame, "visible": display.visibleFrame,
+            ])
+        }
+        placer.reloadLayoutsIfChanged()
+        mouse.start()
+        screenObserver = NotificationCenter.default.addObserver(
+            forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated { self?.placer.revalidate(reason: "screens") }
+        }
         workspace.start()
         reconciler.start()
     }
@@ -49,8 +73,12 @@ final class WindowTracker {
     func stop() {
         guard isRunning else { return }
         isRunning = false
+        if let screenObserver { NotificationCenter.default.removeObserver(screenObserver) }
+        screenObserver = nil
         workspace.stop()
         reconciler.stop()
+        placer.reset()
+        mouse.stop()
         hub.untrackAll()
         registry.removeAll()
         Diagnostics.record("tracking.stopped")
@@ -60,6 +88,9 @@ final class WindowTracker {
         guard let connection = hub.connection(for: pid) else { return }
         hub.untrack(pid: pid)
         let removed = registry.removeWindows(of: pid)
+        for window in removed {
+            placer.windowRemoved(window.windowID)
+        }
         Diagnostics.record("app.untracked", ["bundle": connection.bundleID, "pid": pid, "windows": removed.count])
     }
 
@@ -79,6 +110,7 @@ final class WindowTracker {
             windowChanged(id, change: change, connection: connection)
         case let .windowRemoved(id, reason):
             guard registry.remove(id) != nil else { return }
+            placer.windowRemoved(id)
             Diagnostics.record("window.removed", [
                 "bundle": connection.bundleID, "pid": connection.pid, "window": id, "reason": reason.rawValue,
             ])
@@ -118,6 +150,7 @@ final class WindowTracker {
                 "bundle": connection.bundleID, "pid": connection.pid, "window": snapshot.windowID, "source": source.rawValue,
             ])
         }
+        placer.windowAppeared(snapshot.windowID)
     }
 
     private func windowChanged(_ id: CGWindowID, change: WindowChange, connection: AppConnection) {
@@ -143,6 +176,9 @@ final class WindowTracker {
                 $0.subrole = subrole
             }
             fields = ["bundle": connection.bundleID, "pid": connection.pid, "window": id, "standard": isStandard, "subrole": subrole]
+            Diagnostics.record("window.changed", fields)
+            if isStandard { placer.windowAppeared(id) }
+            return
         }
         Diagnostics.record("window.changed", fields)
     }
