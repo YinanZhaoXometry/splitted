@@ -6,7 +6,9 @@
 
 ## 当前状态
 
-**开发中，还不能管理窗口。** 代码按 [技术架构](docs/architecture.md) 第 9 节的里程碑逐步实现。目前完成了 M0 工程骨架（菜单栏图标、辅助功能权限引导、固定证书签名）、M1 核心逻辑（`SplittedCore` 包里的分区计算、布局编辑规则、带版本迁移的存储格式，全部有单元测试）和 M2 窗口跟踪（可靠地发现每个应用的窗口，包括刚启动的应用的第一个窗口，并写诊断日志）。
+**开发中。** 代码按 [技术架构](docs/architecture.md) 第 9 节的里程碑逐步实现。目前完成了 M0 工程骨架（菜单栏图标、辅助功能权限引导、固定证书签名）、M1 核心逻辑（`SplittedCore` 包里的分区计算、布局编辑规则、带版本迁移的存储格式，全部有单元测试）、M2 窗口跟踪（可靠地发现每个应用的窗口，包括刚启动的应用的第一个窗口，并写诊断日志）和 M3 自动归位（新窗口按优先级放进空闲分区，并在之后 1.5 秒内确认没被应用改回去）。
+
+还没有拖动吸附和布局编辑器，布局要先手写，见下文“手写布局”。
 
 ## 计划中的功能（1.0）
 
@@ -67,6 +69,35 @@ cd Packages/SplittedCore && swift test
 ```
 
 首次运行时按引导在“系统设置 → 隐私与安全性 → 辅助功能”里打开 Splitted。如果换过签名证书，列表里的旧记录会失效，先执行 `tccutil reset Accessibility io.github.yinanzhaoxometry.splitted` 再重新授权。
+
+### 3. 手写布局
+
+布局编辑器做好之前，布局写在 `~/Library/Application Support/Splitted/layouts.json` 里。Splitted 发现文件被改过会自动重新读，不需要重启。
+
+1. 启动 Splitted，在诊断日志（菜单“打开诊断日志”）里找 `display.detected` 这一行，`key=` 后面是这台显示器的标识。
+2. 按下面的格式写文件。`rect` 是相对可用区域（去掉菜单栏和 Dock）的比例，原点在左上角；`priority` 从 1 开始连续编号，1 最高；每个 `id` 都要是不重复的 UUID（可以用 `uuidgen` 生成）。
+
+```json
+{
+  "schemaVersion": 1,
+  "displays": [
+    {
+      "displayKey": "<display.detected 里的 key>",
+      "layout": {
+        "id": "<UUID>",
+        "name": "左大右二",
+        "zones": [
+          { "id": "<UUID>", "priority": 1, "rect": { "x": 0, "y": 0, "width": 0.6667, "height": 1 } },
+          { "id": "<UUID>", "priority": 2, "rect": { "x": 0.6667, "y": 0, "width": 0.3333, "height": 0.5 } },
+          { "id": "<UUID>", "priority": 3, "rect": { "x": 0.6667, "y": 0.5, "width": 0.3333, "height": 0.5 } }
+        ]
+      }
+    }
+  ]
+}
+```
+
+读取结果记在日志的 `layouts.loaded` 里；格式不对时 `problems=` 会写明原因。
 
 ## 许可证
 

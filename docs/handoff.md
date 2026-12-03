@@ -28,7 +28,14 @@
   - 诊断日志写到 `~/Library/Logs/Splitted/splitted.log`（5 MB 轮转，保留 3 份），菜单“打开诊断日志”在 Finder 里定位它。
   - `scripts/cold-launch-test.sh`：冷启动测试，反复退出、启动应用，检查日志里每次都发现了首个标准窗口。
   - Debug 构建下用 `open --env SPLITTED_DROP_DISCOVERY_NOTIFICATIONS=1 <Splitted.app>` 启动，会屏蔽发现新窗口的通知，用来验收 PRD S3（只靠对账也能在 2 秒内发现新窗口）。
-- **下一步**：M3 自动归位。先手写一份 `layouts.json`，再实现 `WindowMover`（含校验期）和 `AutoPlacer`。`AutoPlacer` 只处理 `TrackedWindow.isNew` 且 `isManageable` 的窗口。
+- **M3 自动归位已实现**（验收结果见下文“M3 验收”）：
+  - `SplittedCore` 新增 `Placement.swift`：`AutoPlacement`（归位决定、启动时识别已吸附窗口、布局变化后核对）、`WindowFit`（应用限制尺寸时窗口应停的边框）、`SnapVerifier`（校验期状态机），都有单元测试。
+  - `Splitted/Windows/WindowMover.swift`：设置位置并登记为吸附，校验期在后台进行。辅助功能调用是 `AppConnection` 的 `apply` 和 `readFrame`。
+  - `Splitted/Placement/AutoPlacer.swift`：全局一个归位队列；非新窗口在登记时按 PRD 4.5 识别是否已吸附；`layouts.json` 被改过或显示器参数变化时重新核对吸附记录。
+  - `Splitted/Support/LayoutStore.swift` 读 `layouts.json`，文件被改过就自动重读；`DisplayCatalog.swift` 列出显示器并换算坐标；`Splitted/Input/MouseActivity.swift` 是 M4 之前判断“用户有没有动这个窗口”的临时方案。
+  - 布局怎么手写见 README 的“手写布局”。显示器标识在诊断日志的 `display.detected` 里。
+  - `scripts/cold-launch-test.sh -p` 同时检查自动归位：每次都要等到 `snap.verified`，并且从发现窗口到设置完成不超过 1 秒。
+- **下一步**：M4 拖动吸附。先写 `DragSession` 状态机的单元测试（可以放进 `SplittedCore`），再做 `EventTap` 和浮层。吸附直接复用 `WindowMover.snap`，`reason` 传 `drag`；`MouseActivity` 换成 `EventTap` 的事件。
 
 M1 和原架构文档不同的两处，已经同步改进架构文档：
 
@@ -46,6 +53,29 @@ M2 验收（2026-12-03）：
 | `swift test`、`xcodebuild test` | 119 个测试全部通过 |
 
 还没测：测试矩阵里的 Finder、Safari、预览、Slack、Chrome、JetBrains、Xcode、Word / WPS、微信、飞书。这些要么是作者正在用的应用，要么会登录工作账号，需要作者自己挑时间跑 `scripts/cold-launch-test.sh -n 50 <bundle id>`。
+
+M3 验收（2026-12-04，单台 3840 × 2160 显示器，“左大右二”布局）：
+
+| 项目 | 结果 |
+| --- | --- |
+| PRD 4.4：依次打开三个窗口、第四个叠放、关掉右上后再开 | 通过。用 TextEdit 代替 Safari（作者正在用 Safari），三个窗口落在左、右上、右下；第四个叠放在左侧；退出 Terminal 后新窗口落进右上 |
+| PRD 4.4：新启动的应用 1 秒内归位，冷启动 50 次无失败 | Terminal、备忘录、计算器各 50 次（`cold-launch-test.sh -p`），全部 `snap.verified`；从发现窗口到设置完成最慢 26 毫秒 |
+| 同时出现多个新窗口 | 一次 AppleScript 连续新建 4 个 TextEdit 文档，测 3 轮，每轮都依次落在 1、2、3，第 4 个叠放到 1 |
+| PRD 4.5：最小化、移出分区、重启 Splitted | 三项都通过。重启后三个吸附好的窗口都登记为占用，新窗口叠放到左侧 |
+| 特殊窗口 | 计算器（不能调整大小）居中放进分区；Terminal 按字符网格取整，左上角对齐分区 |
+| PRD S2：应用自己恢复位置 | VS Code 测了 1 次，没有覆盖吸附结果，所以重新设置的逻辑只有单元测试覆盖 |
+| `swift test`、`xcodebuild test` | 149 个测试全部通过 |
+
+还没验证、需要作者手动试的：
+
+- 应用的设置窗口（⌘,）不被移动。命令行没有辅助功能权限，没法模拟按键。系统设置的主窗口会被归位，这符合 PRD 第 8 节“默认不排除”。
+- 校验期里用户拖动窗口时停止校验（日志里是 `snap.userMoved`）。
+- 测试矩阵里的其他应用跑 `scripts/cold-launch-test.sh -p -n 50 <bundle id>`，特别是会自己恢复窗口位置的微信、飞书。
+
+已知限制：
+
+- 按字符网格取整的窗口（例如 Terminal）比分区大或小几个点。Splitted 运行期间它们算作占用；但重启 Splitted 后，启动时的识别只允许 2 pt 误差，所以不会再被认作占用。
+- Splitted 启动时已最小化的窗口不会被识别，恢复后也不会被补登记。这和 PRD“扫描当前屏幕上的标准窗口”一致。
 
 M2 和原架构文档不同或补充的地方，已经同步改进架构文档：
 

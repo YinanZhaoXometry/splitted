@@ -5,7 +5,8 @@ import AppKit
 final class AppDelegate: NSObject, NSApplicationDelegate {
     private let state = AppState()
     private let permission = AccessibilityPermission()
-    private let tracker = WindowTracker()
+    private let layouts = LayoutStore()
+    private lazy var tracker = WindowTracker(layouts: layouts)
     private lazy var statusMenu = StatusMenuController(
         state: state,
         showPermissionGuide: { [weak self] in self?.showPermissionGuide() }
@@ -39,6 +40,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // 授权在运行中被撤销时，辅助功能调用会先于每秒一次的检测发现。
         tracker.onAccessibilityDisabled = { [weak self] in
             self?.permission.refresh()
+        }
+        tracker.isAutoPlaceEnabled = { [weak self] in
+            guard let state = self?.state else { return false }
+            return state.isWindowManagementActive && state.isAutoPlaceEnabled
         }
 
         statusMenu.refresh()
