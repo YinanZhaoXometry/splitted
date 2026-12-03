@@ -143,7 +143,8 @@ struct LayoutsFile: Codable {
     var displays: [DisplayLayout]
 }
 
-struct Settings: Codable {
+/// 不叫 Settings，避免和 SwiftUI 的 Settings 场景重名。
+struct SettingsFile: Codable {
     var schemaVersion: Int
     var paused: Bool
     var autoPlaceEnabled: Bool
@@ -161,7 +162,7 @@ struct Settings: Codable {
 - `~/Library/Application Support/Splitted/settings.json`
 - `~/Library/Logs/Splitted/splitted.log`（按 5 MB 轮转，保留 3 份）
 
-写入时先写临时文件再原子替换，并保留上一版为 `.bak`。读取时按 `schemaVersion` 依次迁移到当前版本；解析失败就用 `.bak`，再失败就从空布局开始，并在日志里记一条。
+写入时先写临时文件再原子替换，并保留上一版为 `.bak`（当前文件已损坏时不覆盖 `.bak`）。读取时按 `schemaVersion` 依次迁移到当前版本；解析失败就用 `.bak`，再失败就从空布局开始，并在日志里记一条。比当前版本还新的文件同样算解析失败。`settings.json` 里缺少的字段用默认值，同一版本内新增设置项不需要迁移。这些规则由 `SplittedCore` 里的 `JSONFileStore` 和 `DocumentCodec` 实现，应用里的 `LayoutStore` 只负责决定文件位置和写日志。
 
 用比例坐标保存，是为了在分辨率、缩放比例或 Dock 位置变化后自动适配，不需要重画。
 
@@ -191,33 +192,47 @@ enum SnapState {
 
 “哪些分区被占用”不存成状态，而是每次需要时由 `ZoneEngine` 现算：输入当前布局和所有 `snapped` 且可见的窗口的实际位置，输出被占用的分区集合。这样就不会出现“窗口早关了但分区还标着占用”这种状态不同步的问题。
 
+判断时拿窗口的实际边框和吸附时记录的 `targetFrame` 比，而不是和分区边框比。应用限制了窗口尺寸时（字符网格、最小尺寸、不能调整大小），`WindowMover` 把 `ZoneEngine.fittedFrame` 的结果记为 `targetFrame`，这类窗口才能被算作占用。代价是布局或可用区域变化后 `targetFrame` 会过时，所以保存布局、Dock 或分辨率变化后，应用要重新核对每个吸附窗口，不再对得上的标为 `unsnapped`。
+
 ## 5. 核心逻辑：`ZoneEngine`
 
 `ZoneEngine` 是 `SplittedCore` 里的一组纯函数，不碰任何系统接口，可以完整单元测试。
 
 ```swift
 enum ZoneEngine {
-    /// 比例坐标换算成全局坐标（左上角原点）。
+    /// 比例坐标换算成全局坐标（左上角原点）。四条边各自取整，相邻分区的公共边换算后仍然重合。
     static func frame(of rect: NormalizedRect, in visibleFrame: CGRect) -> CGRect
 
-    /// 光标命中的分区：面积最小者优先，面积相同取优先级高的。
+    /// 光标命中的分区：面积最小者优先，面积相同取优先级高的。边界算命中。
     static func hitTest(_ point: CGPoint, zones: [Zone], visibleFrame: CGRect) -> Zone?
 
-    /// Option 跨区：起点和终点分区的外接矩形，以及与它重叠的所有分区。
+    /// Option 跨区：起点和终点分区的外接矩形，以及与它有面积重叠的所有分区（只共用一条边不算）。
     static func span(from anchor: Zone, to current: Zone, zones: [Zone],
-                     visibleFrame: CGRect) -> (frame: CGRect, zones: [Zone])
+                     visibleFrame: CGRect) -> ZoneSpan
 
-    /// 当前被占用的分区。tolerance 默认 2 pt。
-    static func occupiedZones(zones: [Zone], visibleFrame: CGRect,
-                              snappedWindows: [(zoneIDs: Set<Zone.ID>, actualFrame: CGRect)],
+    /// 当前被占用的分区，见 4.3。tolerance 默认 2 pt。
+    static func occupiedZones(zones: [Zone], snappedWindows: [SnappedWindow],
                               tolerance: CGFloat) -> Set<Zone.ID>
 
     /// 新窗口的目标分区：优先级最高的空闲分区；全满则取优先级 1。
     static func zoneForNewWindow(zones: [Zone], occupied: Set<Zone.ID>) -> Zone?
+
+    /// Splitted 启动时识别已吸附的窗口：边框与某个分区或某次跨区的目标区域误差在 2 pt 内。
+    static func snapMatching(_ windowFrame: CGRect, zones: [Zone], visibleFrame: CGRect,
+                             tolerance: CGFloat) -> ZoneSpan?
+
+    /// 应用没接受目标大小时窗口应停的位置（PRD 4.2 特殊窗口）。
+    static func fittedFrame(windowSize: CGSize, isResizable: Bool, target: CGRect,
+                            visibleFrame: CGRect) -> CGRect
+
+    /// 窗口所在的显示器，以中心点判断。
+    static func display(for windowFrame: CGRect, among displays: [DisplayGeometry]) -> DisplayGeometry?
 }
 ```
 
-布局编辑器的规则（新建、删除后重新编号、交换优先级、边缘对齐、最小尺寸）放在同一个包的 `LayoutEditing` 里，同样是纯函数。
+全局坐标和 AppKit 坐标的换算是同一包里的 `ScreenCoordinates.flip`，应用里只有 `DisplayCatalog` 调用它。
+
+布局编辑器的规则（新建、删除后重新编号、交换优先级、设为最高或最低、边缘对齐、最小尺寸、16 个上限、修复读进来的布局）和四个模板放在同一个包的 `LayoutEditing`、`LayoutTemplate` 里，同样是纯函数。几何部分用编辑坐标：以可用区域左上角为原点、单位 pt，保存时再换成比例坐标。右键“设为最高优先级”是把它挪到第 1、其余顺延，和点击数字时的“互换”不同。
 
 ## 6. 关键流程
 

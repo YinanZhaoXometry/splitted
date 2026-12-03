@@ -11,11 +11,21 @@
 - **已完成**：产品与技术文档，已推送到公开仓库 [YinanZhaoXometry/splitted](https://github.com/YinanZhaoXometry/splitted)。
 - **M0 工程骨架已完成**（2026-12-03 验收：授权后重新编译三次，每次启动都检测到授权仍然有效）：
   - `Splitted.xcodeproj`：菜单栏应用（`LSUIElement`）、Hardened Runtime、不启用沙盒、Swift 6、最低 macOS 15。`Splitted/` 是 Xcode 的同步文件夹，往里加文件不需要改工程文件。
-  - `Packages/SplittedCore`：布局数据模型（架构 4.1 里除 `Settings` 外的部分）和对应测试。
+  - `Packages/SplittedCore`：布局数据模型和对应测试。
   - 菜单栏：暂停 / 恢复和自动归位开关只改内存状态；编辑布局、设置、打开诊断日志先置灰，分别在 M5、M6、M2 实现。
   - 权限引导：每秒检测授权，授权后自动关闭引导窗口；撤销后图标变成警告并重新弹出引导。窗口里附有 `tccutil reset` 的恢复说明。
   - 签名：`Config/Signing.xcconfig` 默认用自签名证书“Splitted Development”（由 `scripts/create-signing-certificate.sh` 创建），本机可用 `Config/Signing.local.xcconfig` 改成 Apple Development 证书。
-- **下一步**：M1 核心逻辑，从 `ZoneEngine` 的单元测试开始。
+- **M1 核心逻辑已完成**（2026-12-03 验收：`swift test` 和 Xcode 的 ⌘U 都是 91 个测试全部通过，PRD 4.1 到 4.5 里每条和分区规则有关的验收标准都有对应测试）。`Packages/SplittedCore` 里新增：
+  - `ZoneEngine`：坐标换算、命中检测、Option 跨区、占用计算、新窗口选区、启动时识别已吸附窗口、特殊窗口的落点、按中心点判断显示器。接口见[架构第 5 节](architecture.md#5-核心逻辑zoneengine)。
+  - `LayoutEditing` 和 `LayoutTemplate`：编辑器的优先级规则、新建 / 移动 / 调整大小及 8 pt 对齐、四个模板。
+  - `JSONFileStore`、`DocumentCodec`、`SettingsFile`：带版本迁移和 `.bak` 回退的 JSON 存储，以及设置文件。
+  - `ScreenCoordinates`、`DisplayGeometry`、`DisplayKey`：全局坐标与 AppKit 坐标的换算和显示器的标识。
+- **下一步**：M2 窗口跟踪，从 `AXObserverHub` 的注册重试和“注册后立即枚举”开始。
+
+M1 和原架构文档不同的两处，已经同步改进架构文档：
+
+- 判断占用时，拿窗口实际边框和吸附时记录的 `targetFrame` 比，而不是和分区边框比，否则 Terminal 这类按字符网格调整大小的窗口永远不算占用。M3 的 `WindowMover` 要把 `ZoneEngine.fittedFrame` 的结果记为 `targetFrame`；保存布局或可用区域变化后要重新核对吸附状态。见[架构 4.3](architecture.md#43-占用不单独保存)。
+- 设置的类型叫 `SettingsFile`，不叫 `Settings`，避免和 SwiftUI 的 `Settings` 场景重名。
 
 ## 已经确定的决策
 
