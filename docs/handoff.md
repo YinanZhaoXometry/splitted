@@ -12,7 +12,7 @@
 - **M0 工程骨架已完成**（2026-12-03 验收：授权后重新编译三次，每次启动都检测到授权仍然有效）：
   - `Splitted.xcodeproj`：菜单栏应用（`LSUIElement`）、Hardened Runtime、不启用沙盒、Swift 6、最低 macOS 15。`Splitted/` 是 Xcode 的同步文件夹，往里加文件不需要改工程文件。
   - `Packages/SplittedCore`：布局数据模型和对应测试。
-  - 菜单栏：暂停 / 恢复和自动归位开关只改内存状态；编辑布局、设置、打开诊断日志先置灰，分别在 M5、M6、M2 实现。
+  - 菜单栏：暂停 / 恢复和自动归位开关只改内存状态；编辑布局、设置先置灰，分别在 M5、M6 实现。
   - 权限引导：每秒检测授权，授权后自动关闭引导窗口；撤销后图标变成警告并重新弹出引导。窗口里附有 `tccutil reset` 的恢复说明。
   - 签名：`Config/Signing.xcconfig` 默认用自签名证书“Splitted Development”（由 `scripts/create-signing-certificate.sh` 创建），本机可用 `Config/Signing.local.xcconfig` 改成 Apple Development 证书。
 - **M1 核心逻辑已完成**（2026-12-03 验收：`swift test` 和 Xcode 的 ⌘U 都是 91 个测试全部通过，PRD 4.1 到 4.5 里每条和分区规则有关的验收标准都有对应测试）。`Packages/SplittedCore` 里新增：
@@ -20,12 +20,40 @@
   - `LayoutEditing` 和 `LayoutTemplate`：编辑器的优先级规则、新建 / 移动 / 调整大小及 8 pt 对齐、四个模板。
   - `JSONFileStore`、`DocumentCodec`、`SettingsFile`：带版本迁移和 `.bak` 回退的 JSON 存储，以及设置文件。
   - `ScreenCoordinates`、`DisplayGeometry`、`DisplayKey`：全局坐标与 AppKit 坐标的换算和显示器的标识。
-- **下一步**：M2 窗口跟踪，从 `AXObserverHub` 的注册重试和“注册后立即枚举”开始。
+- **M2 窗口跟踪已实现**，测试矩阵还有一部分应用没跑冷启动测试（见下文“M2 验收”）：
+  - `Splitted/Input/`：`WorkspaceMonitor`（应用启动、激活、退出、隐藏）、`AXObserverHub`（每个应用一个 `AXObserver`，回调转给连接）、`AppConnection`（每个应用一个 actor，执行器是它独占的串行队列；注册重试、窗口登记、通知处理、超时暂停）、`Reconciler`（每 2 秒对账）。
+  - `Splitted/Windows/`：`WindowRegistry`（被跟踪窗口的唯一数据源）、AX 和系统窗口列表的封装、`_AXUIElementGetWindow` 的 `dlsym` 加载。
+  - `Splitted/App/WindowTracker.swift` 把以上模块组装起来，有辅助功能授权时运行，授权撤销时停止。
+  - `SplittedCore` 新增 `Tracking.swift`（标准窗口判定、窗口编号后备匹配、注册重试节奏、对账计划）和 `DiagnosticLog.swift`（日志行格式、轮转日志文件），都有单元测试。
+  - 诊断日志写到 `~/Library/Logs/Splitted/splitted.log`（5 MB 轮转，保留 3 份），菜单“打开诊断日志”在 Finder 里定位它。
+  - `scripts/cold-launch-test.sh`：冷启动测试，反复退出、启动应用，检查日志里每次都发现了首个标准窗口。
+  - Debug 构建下用 `open --env SPLITTED_DROP_DISCOVERY_NOTIFICATIONS=1 <Splitted.app>` 启动，会屏蔽发现新窗口的通知，用来验收 PRD S3（只靠对账也能在 2 秒内发现新窗口）。
+- **下一步**：M3 自动归位。先手写一份 `layouts.json`，再实现 `WindowMover`（含校验期）和 `AutoPlacer`。`AutoPlacer` 只处理 `TrackedWindow.isNew` 且 `isManageable` 的窗口。
 
 M1 和原架构文档不同的两处，已经同步改进架构文档：
 
 - 判断占用时，拿窗口实际边框和吸附时记录的 `targetFrame` 比，而不是和分区边框比，否则 Terminal 这类按字符网格调整大小的窗口永远不算占用。M3 的 `WindowMover` 要把 `ZoneEngine.fittedFrame` 的结果记为 `targetFrame`；保存布局或可用区域变化后要重新核对吸附状态。见[架构 4.3](architecture.md#43-占用不单独保存)。
 - 设置的类型叫 `SettingsFile`，不叫 `Settings`，避免和 SwiftUI 的 `Settings` 场景重名。
+
+M2 验收（2026-12-03）：
+
+| 项目 | 结果 |
+| --- | --- |
+| 冷启动 50 次：Terminal、备忘录、计算器 | 三个应用各 50 次全部发现首个窗口；从启动命令到发现的中位数分别是 543、1740、706 毫秒。备忘录慢是因为它启动后约 1.7 秒才响应辅助功能请求 |
+| 冷启动：VS Code | 只测了 2 次，都发现了；第 3 次 VS Code 没能正常退出，测试中止 |
+| PRD S3：屏蔽发现新窗口的通知 | TextEdit 新开 5 个窗口，全部靠对账在 1.3 到 2.1 秒内发现 |
+| 已运行应用新开窗口 | TextEdit、Terminal 各 3 次，全部靠焦点通知立即发现 |
+| `swift test`、`xcodebuild test` | 119 个测试全部通过 |
+
+还没测：测试矩阵里的 Finder、Safari、预览、Slack、Chrome、JetBrains、Xcode、Word / WPS、微信、飞书。这些要么是作者正在用的应用，要么会登录工作账号，需要作者自己挑时间跑 `scripts/cold-launch-test.sh -n 50 <bundle id>`。
+
+M2 和原架构文档不同或补充的地方，已经同步改进架构文档：
+
+- 新窗口的判定改为“跟踪开始时窗口列表里没有这个窗口编号”，不再比较窗口出现时间和应用启动时间。见[架构 6.1](architecture.md#61-新窗口自动归位) 第 2 点。
+- 全屏不算在“标准窗口”的判定里，单独记录；`TrackedWindow.isManageable` 是两者的组合。
+- 应用新开窗口时焦点通知先于窗口创建通知到达，两者都用来登记窗口。
+- 注册重试期间的超时不计入“连续超时 3 次暂停 10 秒”。
+- 日志行格式和轮转放在 `SplittedCore`，便于测试。
 
 ## 已经确定的决策
 
@@ -69,7 +97,9 @@ M1 和原架构文档不同的两处，已经同步改进架构文档：
 - 每次构建都要用同一个证书签名，否则辅助功能授权会失效，表现为“什么都不灵”。原因见 [架构 7.7](architecture.md#77-权限与签名s7)。
 - 自签名证书没有 Team ID，开着 Hardened Runtime 时 App 无法加载自带的 dylib，启动即退出。所以 `Config/Signing.xcconfig` 关掉了 `ENABLE_DEBUG_DYLIB`，SwiftUI 预览因此不可用；以后也不要往 App 里嵌入动态库或框架。
 - 第一次用自签名证书构建时，系统会询问 codesign 能否使用私钥，要选“始终允许”，否则每次构建都会卡在这个弹窗上。
-- 辅助功能调用不要放在主线程上，见 [架构 7.6](architecture.md#76-隔离无响应的应用s6)。
+- 辅助功能调用不要放在主线程上，见 [架构 7.6](architecture.md#76-隔离无响应的应用s6)。需要读写某个应用的窗口时，给它的 `AppConnection` 加命令，不要在别处直接调用。
+- 判断监听是否可靠，看日志里的 `window.notificationMissed`：它表示新窗口是对账才发现的。`source=focus` 不算漏，见 [架构 6.1](architecture.md#61-新窗口自动归位) 第 4 点。
+- 想看原始 AX 通知和窗口移动，用 `/usr/bin/log stream --level debug --predicate 'subsystem == "io.github.yinanzhaoxometry.splitted"'`（zsh 里 `log` 是内建命令，要写全路径）。
 - 坐标换算只在一处做，见 [架构 6.3](architecture.md#63-设置窗口位置windowmover)。
 
 ## 仍是假设、需要确认的事项
