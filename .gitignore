@@ -12,6 +12,9 @@ xcuserdata/
 *.xcscmblueprint
 *.xccheckout
 
+# 本机签名设置，见 Config/Signing.xcconfig
+Config/Signing.local.xcconfig
+
 # Swift Package Manager
 .build/
 .swiftpm/

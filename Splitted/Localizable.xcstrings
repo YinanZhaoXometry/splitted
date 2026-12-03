@@ -1,0 +1,96 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "About Splitted" : {
+      "localizations" : {
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "关于 Splitted" } }
+      }
+    },
+    "Accessibility Access Required…" : {
+      "localizations" : {
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "需要辅助功能权限…" } }
+      }
+    },
+    "Already turned on, but still not working?" : {
+      "localizations" : {
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "已经打开了，但还是不起作用？" } }
+      }
+    },
+    "Auto-Place New Windows" : {
+      "localizations" : {
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "新窗口自动归位" } }
+      }
+    },
+    "Copy" : {
+      "localizations" : {
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "拷贝" } }
+      }
+    },
+    "Edit Layout" : {
+      "localizations" : {
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "编辑布局" } }
+      }
+    },
+    "Once you turn on Splitted in that list, it starts working right away. No restart needed." : {
+      "localizations" : {
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "在列表里打开 Splitted 后，它会立即开始工作，不需要重启。" } }
+      }
+    },
+    "Open Diagnostic Log" : {
+      "localizations" : {
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "打开诊断日志" } }
+      }
+    },
+    "Open System Settings" : {
+      "localizations" : {
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "打开系统设置" } }
+      }
+    },
+    "Pause" : {
+      "localizations" : {
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "暂停" } }
+      }
+    },
+    "Quit Splitted" : {
+      "localizations" : {
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "退出 Splitted" } }
+      }
+    },
+    "Resume" : {
+      "localizations" : {
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "恢复" } }
+      }
+    },
+    "Settings…" : {
+      "localizations" : {
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "设置…" } }
+      }
+    },
+    "Splitted moves and resizes the windows of other apps. macOS only allows this for apps you turn on under Privacy & Security → Accessibility." : {
+      "localizations" : {
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "Splitted 需要移动其他应用的窗口并调整大小。macOS 只允许你在“隐私与安全性 → 辅助功能”里打开过的应用这样做。" } }
+      }
+    },
+    "Splitted needs Accessibility access" : {
+      "localizations" : {
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "Splitted 需要辅助功能权限" } }
+      }
+    },
+    "Splitted only reads the position, size, title, and owning app of each window. It never reads window contents and never connects to the internet." : {
+      "localizations" : {
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "Splitted 只读取窗口的位置、大小、标题和所属应用，不读取窗口内容，也不联网。" } }
+      }
+    },
+    "Splitted Setup" : {
+      "localizations" : {
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "Splitted 设置向导" } }
+      }
+    },
+    "The permission record may be out of date, for example after Splitted was rebuilt with a different signing certificate. Run this command in Terminal, then turn Splitted on again:" : {
+      "localizations" : {
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "授权记录可能已经过期，例如 Splitted 换了签名证书重新编译之后。在终端里运行下面的命令，然后重新打开 Splitted 的开关：" } }
+      }
+    }
+  },
+  "version" : "1.0"
+}

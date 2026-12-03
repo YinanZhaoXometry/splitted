@@ -6,7 +6,7 @@
 
 ## 当前状态
 
-**设计阶段，还没有可运行的 App。** 目前仓库里只有产品和技术文档，代码将按 [技术架构](docs/architecture.md) 第 9 节的里程碑逐步实现。
+**开发中，还不能管理窗口。** 代码按 [技术架构](docs/architecture.md) 第 9 节的里程碑逐步实现。目前完成了 M0 工程骨架：菜单栏图标、辅助功能权限引导、`SplittedCore` 包和固定证书签名。
 
 ## 计划中的功能（1.0）
 
@@ -36,6 +36,37 @@
 - 需要授予“辅助功能”权限，用于移动和调整其他应用的窗口
 
 Splitted 不联网，不收集任何数据。
+
+## 从源码构建
+
+需要 Xcode 27 或更高版本。
+
+### 1. 准备一个固定的签名证书
+
+macOS 按代码签名记录辅助功能授权。每次构建都必须用同一个证书签名，否则每次重新编译后授权都会失效，表现为“什么都不灵”。二选一：
+
+- **自签名证书（不需要 Apple ID）**：运行一次 `scripts/create-signing-certificate.sh`，它会在登录钥匙串里创建名为“Splitted Development”的证书。`Config/Signing.xcconfig` 默认就用这个证书。
+- **Apple Development 证书**：在 Xcode 的设置里登录 Apple ID，然后新建 `Config/Signing.local.xcconfig`（已被 git 忽略）：
+
+  ```
+  CODE_SIGN_STYLE = Automatic
+  CODE_SIGN_IDENTITY = Apple Development
+  DEVELOPMENT_TEAM = <你的 Team ID>
+  ```
+
+### 2. 构建和测试
+
+打开 `Splitted.xcodeproj`，选 `Splitted` scheme 运行（⌘R）或测试（⌘U）。也可以用命令行：
+
+```bash
+xcodebuild -scheme Splitted -derivedDataPath build/DerivedData build
+xcodebuild -scheme Splitted -derivedDataPath build/DerivedData test
+
+# 只测纯逻辑
+cd Packages/SplittedCore && swift test
+```
+
+首次运行时按引导在“系统设置 → 隐私与安全性 → 辅助功能”里打开 Splitted。如果换过签名证书，列表里的旧记录会失效，先执行 `tccutil reset Accessibility io.github.yinanzhaoxometry.splitted` 再重新授权。
 
 ## 许可证
 
