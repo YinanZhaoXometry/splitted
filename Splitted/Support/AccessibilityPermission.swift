@@ -34,6 +34,6 @@ final class AccessibilityPermission {
         if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility") {
             NSWorkspace.shared.open(url)
         }
-        Diagnostics.permissions.info("Requested accessibility access")
+        Diagnostics.record("permission.requested")
     }
 }

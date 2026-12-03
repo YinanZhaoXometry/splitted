@@ -173,10 +173,15 @@ struct TrackedWindow {
     let windowID: CGWindowID
     let pid: pid_t
     let bundleID: String?
-    let element: AXUIElement
+    let element: AXElement          // AXUIElement 的 Sendable 包装
+    var subrole: String?
     var isStandard: Bool
-    var firstSeen: ContinuousClock.Instant
-    var snap: SnapState
+    var frame: CGRect?
+    var isMinimized: Bool
+    var isFullScreen: Bool
+    let isNew: Bool                 // 见 6.1 第 2 点
+    let firstSeen: ContinuousClock.Instant
+    var snap: SnapState             // M3 加入
 }
 
 enum SnapState {
@@ -186,7 +191,7 @@ enum SnapState {
 }
 ```
 
-`WindowRegistry` 以 `windowID` 为键保存 `TrackedWindow`，只在主线程（`@MainActor`）上读写。
+`WindowRegistry` 以 `windowID` 为键保存 `TrackedWindow`，另记被隐藏的应用，只在主线程（`@MainActor`）上读写。
 
 ### 4.3 占用不单独保存
 
@@ -260,9 +265,11 @@ sequenceDiagram
 
 要点：
 
-1. **先注册监听，再枚举窗口**。给应用注册 `AXObserver` 成功后，立即读一遍它的 `kAXWindowsAttribute`。这样即使窗口在注册完成前就已经创建，也不会漏掉。枚举到、但窗口出现时间晚于应用启动时间的窗口，按新窗口处理。
-2. **判断标准窗口**：`AXRole` 为 `AXWindow`、`AXSubrole` 为 `AXStandardWindow`、不是模态窗口、不在全屏状态、窗口层级为 0。
-3. **全局只有一个归位队列**。同一时刻出现多个新窗口时（例如应用恢复了 3 个窗口），按出现顺序逐个分配，每分配一个就重新计算占用，避免几个窗口抢到同一个分区。
+1. **先注册监听，再枚举窗口**。给应用注册 `AXObserver` 成功后，立即读一遍它的 `kAXWindowsAttribute`。这样即使窗口在注册完成前就已经创建，也不会漏掉。实测应用启动通知通常晚于首个窗口出现，所以冷启动时首个窗口大多是靠这次枚举发现的。
+2. **判断新窗口**：跟踪开始时记下系统窗口列表里所有窗口的编号（包括其他桌面上和最小化的窗口），之后登记的窗口不在这份名单里，就是新窗口。窗口编号由窗口服务器分配、不会重复，这样不必比较窗口出现时间和应用启动时间，从其他桌面切回来时露出的旧窗口也不会被误当成新窗口。
+3. **判断标准窗口**：`AXRole` 为 `AXWindow`、`AXSubrole` 为 `AXStandardWindow`、不是模态窗口、窗口层级为 0。全屏是窗口会进出的状态，单独记录；拖动吸附和自动归位只处理“标准且不在全屏”的窗口。子角色在窗口刚创建时可能还是 `AXUnknown`，不是标准窗口的会在 100、300、1000 毫秒后各再判断一次。
+4. **发现新窗口的通知**：应用新开窗口时，焦点窗口变化和主窗口变化通知通常先于窗口创建通知到达，三者都用来登记窗口，以先到的为准。
+5. **全局只有一个归位队列**。同一时刻出现多个新窗口时（例如应用恢复了 3 个窗口），按出现顺序逐个分配，每分配一个就重新计算占用，避免几个窗口抢到同一个分区。
 
 ### 6.2 拖动吸附与 Option 跨区
 
@@ -307,8 +314,9 @@ stateDiagram-v2
 
 应用刚启动时，给它注册 `AXObserver` 或读取窗口列表常会失败，错误码通常是 `kAXErrorCannotComplete` 或 `kAXErrorNotImplemented`。处理方式：
 
-- 收到应用启动通知后立即尝试注册；失败就按 50、100、200、400、800 毫秒，之后每 1 秒的节奏重试，最长持续 30 秒。
-- 30 秒后仍失败，记一条日志，交给 `Reconciler` 继续兜底。
+- 收到应用启动或激活通知后立即尝试注册（激活通知常常先到）；失败就按 50、100、200、400、800 毫秒，之后每 1 秒的节奏重试，最长持续 30 秒。
+- 一次尝试包括：注册窗口创建通知（必须成功）、注册焦点窗口和主窗口变化通知（失败不影响结果，之后在 30 秒内每秒补一次）、读取窗口列表。
+- 30 秒后仍失败，记一条日志，交给 `Reconciler` 继续兜底：对账发现这个应用有没登记的窗口时，直接枚举它的窗口，并且每 10 秒最多再试一次注册。
 - 注册成功后立刻按 6.1 第 1 点枚举一遍窗口。
 
 ### 7.2 吸附后校验（S2）
@@ -325,8 +333,9 @@ stateDiagram-v2
 
 `Reconciler` 每 2 秒读一次屏幕上的窗口列表，和 `WindowRegistry` 比对：
 
-- 列表里有、登记里没有的普通应用窗口：补登记，按新窗口规则处理，并记一条“通知漏了”的日志。这条日志的数量是衡量监听可靠性的指标。
-- 登记里有、列表和 AX 都确认已不存在的窗口：删除。
+- 当前桌面上可见、层级为 0、不小于 50 × 50 pt、登记里没有的普通应用窗口：让该应用的连接枚举一遍窗口并补登记，按新窗口规则处理。其中的新窗口记一条 `window.notificationMissed`，这条日志的数量是衡量监听可靠性的指标。连续 3 次都在辅助功能接口里找不到的窗口（应用的隐形辅助窗口之类）不再查找，直到它从列表里消失。
+- 登记里有、但完整窗口列表（包括其他桌面和最小化的窗口）里已经没有的窗口：再读一次它的 AX 属性，返回“元素无效”才删除。
+- 有可见窗口、但还没跟踪的普通应用：开始跟踪。
 
 窗口列表的读取成本低，2 秒一次对 CPU 的影响可以忽略。
 
@@ -349,9 +358,9 @@ stateDiagram-v2
 
 辅助功能调用是同步的跨进程请求，目标应用卡住时调用方也会被卡住。因此：
 
-- 每个应用一个串行队列，所有对它的辅助功能调用都在这个队列上执行，主线程从不直接调用。
-- 每个应用的 AX 元素设置 0.5 秒的消息超时（`AXUIElementSetMessagingTimeout`）。
-- 一个应用连续超时 3 次，暂停对它的操作 10 秒并记日志。
+- 每个应用一个 `AppConnection` actor，它的执行器是这个应用独占的串行队列，所有对它的辅助功能调用都在这个队列上执行，主线程从不直接调用。`AXObserver` 的回调在主线程上触发，只把通知按到达顺序转进连接的收件箱。
+- 每个应用的 AX 元素设置 0.5 秒的消息超时（`AXUIElementSetMessagingTimeout`），系统级元素也设一次作为全局默认值。
+- 一个应用连续超时 3 次，暂停对它的操作 10 秒并记日志。注册重试期间的超时不计数：刚启动的应用本来就常常超时，暂停它会错过首个窗口。
 
 ### 7.7 权限与签名（S7）
 
@@ -365,7 +374,7 @@ macOS 按代码签名的“指定要求”（designated requirement）记录辅�
 
 ### 7.8 诊断日志（S8）
 
-每条日志一行，包含时间、事件类型、应用 bundle id、进程号、窗口编号、结果和辅助功能错误码。至少覆盖：
+每条日志一行，包含时间、事件类型、应用 bundle id、进程号、窗口编号、结果和辅助功能错误码，格式是 `时间 级别 事件 键=值 …`，例如 `2026-12-03T23:41:05.125+08:00 INFO window.discovered bundle=com.apple.Notes pid=812 window=3889 source=enumeration new=true standard=true`。行格式和按大小轮转的日志文件（`DiagnosticLine`、`RotatingLogFile`）放在 `SplittedCore` 里以便测试。窗口移动、改大小和原始 AX 通知是 debug 级别，只进系统日志。至少覆盖：
 
 - 监听注册的每次尝试和结果
 - 每次新窗口判定（为什么处理或不处理）

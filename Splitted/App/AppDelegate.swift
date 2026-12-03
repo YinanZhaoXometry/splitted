@@ -5,6 +5,7 @@ import AppKit
 final class AppDelegate: NSObject, NSApplicationDelegate {
     private let state = AppState()
     private let permission = AccessibilityPermission()
+    private let tracker = WindowTracker()
     private lazy var statusMenu = StatusMenuController(
         state: state,
         showPermissionGuide: { [weak self] in self?.showPermissionGuide() }
@@ -24,27 +25,39 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        let info = Bundle.main.infoDictionary
+        Diagnostics.record("app.launched", [
+            "version": info?["CFBundleShortVersionString"], "build": info?["CFBundleVersion"],
+            "os": ProcessInfo.processInfo.operatingSystemVersionString, "trusted": permission.isTrusted,
+        ])
         state.isAccessibilityTrusted = permission.isTrusted
-        Diagnostics.app.info("Launched, accessibility trusted: \(self.permission.isTrusted, privacy: .public)")
 
         permission.onChange = { [weak self] isTrusted in
             self?.accessibilityChanged(isTrusted: isTrusted)
         }
         permission.startMonitoring()
+        // 授权在运行中被撤销时，辅助功能调用会先于每秒一次的检测发现。
+        tracker.onAccessibilityDisabled = { [weak self] in
+            self?.permission.refresh()
+        }
 
         statusMenu.refresh()
-        if !permission.isTrusted {
+        if permission.isTrusted {
+            tracker.start()
+        } else {
             showPermissionGuide()
         }
     }
 
     private func accessibilityChanged(isTrusted: Bool) {
-        Diagnostics.permissions.notice("Accessibility trusted changed to \(isTrusted, privacy: .public)")
+        Diagnostics.record("permission.changed", level: .notice, ["trusted": isTrusted])
         state.isAccessibilityTrusted = isTrusted
         statusMenu.refresh()
         if isTrusted {
             permissionWindow.close()
+            tracker.start()
         } else {
+            tracker.stop()
             showPermissionGuide()
         }
     }

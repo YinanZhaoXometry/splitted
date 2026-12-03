@@ -13,7 +13,7 @@ final class StatusMenuController: NSObject, NSMenuDelegate {
     private lazy var autoPlaceItem = makeItem(String(localized: "Auto-Place New Windows"), #selector(toggleAutoPlace))
     private lazy var editLayoutItem = makeItem(String(localized: "Edit Layout"), nil)
     private lazy var settingsItem = makeItem(String(localized: "Settings…"), nil, keyEquivalent: ",")
-    private lazy var diagnosticsItem = makeItem(String(localized: "Open Diagnostic Log"), nil)
+    private lazy var diagnosticsItem = makeItem(String(localized: "Open Diagnostic Log"), #selector(revealDiagnosticLog))
     private lazy var aboutItem = makeItem(String(localized: "About Splitted"), #selector(showAbout))
     private lazy var quitItem = makeItem(String(localized: "Quit Splitted"), #selector(quit), keyEquivalent: "q")
 
@@ -25,10 +25,9 @@ final class StatusMenuController: NSObject, NSMenuDelegate {
         menu.autoenablesItems = false
         menu.delegate = self
         permissionItem.image = NSImage(systemSymbolName: "exclamationmark.triangle", accessibilityDescription: nil)
-        // 以下功能在后续里程碑实现：编辑布局 M5，设置 M6，诊断日志 M2。
+        // 以下功能在后续里程碑实现：编辑布局 M5，设置 M6。
         editLayoutItem.isEnabled = false
         settingsItem.isEnabled = false
-        diagnosticsItem.isEnabled = false
 
         for item in [
             permissionItem, permissionSeparator,
@@ -73,14 +72,23 @@ final class StatusMenuController: NSObject, NSMenuDelegate {
 
     @objc private func togglePause() {
         state.isPaused.toggle()
-        Diagnostics.app.notice("Paused changed to \(self.state.isPaused, privacy: .public)")
+        Diagnostics.record("menu.paused", level: .notice, ["paused": state.isPaused])
         refresh()
     }
 
     @objc private func toggleAutoPlace() {
         state.isAutoPlaceEnabled.toggle()
-        Diagnostics.app.notice("Auto-place changed to \(self.state.isAutoPlaceEnabled, privacy: .public)")
+        Diagnostics.record("menu.autoPlace", level: .notice, ["enabled": state.isAutoPlaceEnabled])
         refresh()
+    }
+
+    @objc private func revealDiagnosticLog() {
+        let url = Diagnostics.logFileURL
+        if FileManager.default.fileExists(atPath: url.path) {
+            NSWorkspace.shared.activateFileViewerSelecting([url])
+        } else {
+            NSWorkspace.shared.open(url.deletingLastPathComponent())
+        }
     }
 
     @objc private func showAbout() {
