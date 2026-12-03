@@ -32,10 +32,18 @@
   - `SplittedCore` 新增 `Placement.swift`：`AutoPlacement`（归位决定、启动时识别已吸附窗口、布局变化后核对）、`WindowFit`（应用限制尺寸时窗口应停的边框）、`SnapVerifier`（校验期状态机），都有单元测试。
   - `Splitted/Windows/WindowMover.swift`：设置位置并登记为吸附，校验期在后台进行。辅助功能调用是 `AppConnection` 的 `apply` 和 `readFrame`。
   - `Splitted/Placement/AutoPlacer.swift`：全局一个归位队列；非新窗口在登记时按 PRD 4.5 识别是否已吸附；`layouts.json` 被改过或显示器参数变化时重新核对吸附记录。
-  - `Splitted/Support/LayoutStore.swift` 读 `layouts.json`，文件被改过就自动重读；`DisplayCatalog.swift` 列出显示器并换算坐标；`Splitted/Input/MouseActivity.swift` 是 M4 之前判断“用户有没有动这个窗口”的临时方案。
+  - `Splitted/Support/LayoutStore.swift` 读 `layouts.json`，文件被改过就自动重读；`DisplayCatalog.swift` 列出显示器并换算坐标；`Splitted/Input/MouseActivity.swift` 记录最近的鼠标按下，用来判断“用户有没有动这个窗口”。
   - 布局怎么手写见 README 的“手写布局”。显示器标识在诊断日志的 `display.detected` 里。
   - `scripts/cold-launch-test.sh -p` 同时检查自动归位：每次都要等到 `snap.verified`，并且从发现窗口到设置完成不超过 1 秒。
-- **下一步**：M4 拖动吸附。先写 `DragSession` 状态机的单元测试（可以放进 `SplittedCore`），再做 `EventTap` 和浮层。吸附直接复用 `WindowMover.snap`，`reason` 传 `drag`；`MouseActivity` 换成 `EventTap` 的事件。
+- **M4 拖动吸附已实现**（验收结果见下文“M4 验收”，有几项需要作者手动试）：
+  - `SplittedCore` 新增 `Drag.swift`：`DragSession`（一次拖动的状态机，包括 Option 跨区和 Esc）、`DragTargeting.windowUnder`（按下时光标下的窗口），以及 `ZoneEngine.display(containing:)`。规则和边界情况见[架构 6.2](architecture.md#62-拖动吸附与-option-跨区)。
+  - `Splitted/Input/EventTap.swift`：独立线程上的 `CGEventTap`，只在移动窗口时拦截 Esc；被系统停用时回调里立即恢复，另有每秒一次的看门狗，监听失效就重建。`MouseActivity` 的按下记录改由它提供，不再用 `NSEvent` 全局监听。
+  - `Splitted/Placement/DragCoordinator.swift` 把事件和窗口边框采样交给 `DragSession`，控制浮层和 Esc 拦截，松手后用 `WindowMover.snap` 吸附（`reason=drag`）。
+  - `Splitted/UI/ZoneOverlay.swift`：每台有布局的显示器一个不接收鼠标的透明面板，画分区、优先级数字、高亮和跨区轮廓。透明度暂用 `SettingsFile` 的默认值 0.3，M6 接上设置。
+  - 日志：`drag.began`（带 `latencyMs`，从收到事件到显示浮层）、`drag.released`（`outcome` 为 snap、dropped、cancelled）、`drag.skipped`、`eventTap.*`。每次按下的 `drag.pressed` 和忽略原因 `drag.ignored` 是 debug 级别，只进系统日志。
+  - Debug 构建里有 `Splitted/Support/DebugCommands.swift`：收到分布式通知后由 Splitted 自己发出合成的鼠标事件拖动窗口，另外可以停用事件监听、把浮层画成 PNG。Release 构建不包含。
+  - `scripts/drag-test.sh`：拖动吸附测试，可测单分区、跨区（`-s`）、Esc（`-e`）、改大小（`-r`），`-c` 每次冷启动应用再拖它的第一个窗口。会移动鼠标指针。
+- **下一步**：M5 布局编辑器。编辑规则已经在 `LayoutEditing` 里写好并有测试，先做编辑器界面（覆盖可用区域的面板，复用 `ZoneOverlay` 的画法），再接菜单“编辑布局”和保存。
 
 M1 和原架构文档不同的两处，已经同步改进架构文档：
 
@@ -76,6 +84,28 @@ M3 验收（2026-12-04，单台 3840 × 2160 显示器，“左大右二”布�
 
 - 按字符网格取整的窗口（例如 Terminal）比分区大或小几个点。Splitted 运行期间它们算作占用；但重启 Splitted 后，启动时的识别只允许 2 pt 误差，所以不会再被认作占用。
 - Splitted 启动时已最小化的窗口不会被识别，恢复后也不会被补登记。这和 PRD“扫描当前屏幕上的标准窗口”一致。
+
+M4 验收（2026-12-04，单台 3840 × 2160 显示器，“左大右二”布局，用 `scripts/drag-test.sh` 的合成拖动）：
+
+| 项目 | 结果 |
+| --- | --- |
+| PRD 4.2：刚启动的应用第一次拖动就吸附，连续 20 次 | Terminal 20 次全部 `snap.verified`。备忘录、计算器见下方“合成拖动的限制” |
+| PRD 4.2：分区面板 100 毫秒内出现 | 从收到移动事件到显示面板 1 到 20 毫秒 |
+| PRD 4.2：松手后 200 毫秒内填满分区 | 从松手到设置完成 6 到 35 毫秒，校验期没有重新设置过 |
+| PRD 4.2：Esc 取消 | TextEdit 5 次，都没吸附 |
+| 改大小不触发 | TextEdit 抓右下角缩小窗口，没有显示面板 |
+| PRD 4.3：“左大右二”从右上跨到右下 | 填满整个右侧（2560,0,1280x2160） |
+| PRD S4：监听被停用后 1 秒内恢复 | 停用监听 3 次，都由回调立即恢复；让监听对象失效 3 次，看门狗分别在 118、638、131 毫秒后重建，之后拖动正常；重建 5 次线程数不增加 |
+| `swift test`、`xcodebuild test` | 177 个测试全部通过 |
+
+合成拖动的限制：备忘录、计算器的窗口不跟着合成的鼠标事件移动（Splitted 正确识别了按下的窗口，`drag.pressed` 有记录，但窗口没动，所以没有进入移动状态）。它们的标题栏和内容区连在一起，大概是由应用自己发起窗口拖动，窗口服务器跟踪的是真实的鼠标。所以这类窗口（还有 Electron 应用、标签页在标题栏里的 Safari）只能手动验收。
+
+还没验证、需要作者手动试的：
+
+- 用真实的鼠标或触控板拖备忘录、Safari、VS Code 或 Cursor、Chrome 的窗口，确认分区面板出现、松手吸附。PRD 4.2 要求测试矩阵里每个应用冷启动后第一次拖动连续 20 次无失败。
+- 按真实的 Option 键跨区，看 macOS 自带的窗口平铺会不会同时出现预览、松手后再改窗口位置（见[架构 8.2](architecture.md#82-其他风险)）。合成事件只在鼠标事件里带 Option 标志，测不出这一点。
+- PRD 4.3 的四宫格验收（从左上跨到右下，四个分区都被占用）：逻辑有单元测试，需要先把 `layouts.json` 改成四宫格再手动试。
+- 多台显示器：拖到另一台显示器的分区里，两台的面板同时显示。
 
 M2 和原架构文档不同或补充的地方，已经同步改进架构文档：
 

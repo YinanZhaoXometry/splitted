@@ -45,6 +45,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             guard let state = self?.state else { return false }
             return state.isWindowManagementActive && state.isAutoPlaceEnabled
         }
+        tracker.isDragSnapEnabled = { [weak self] in
+            self?.state.isWindowManagementActive ?? false
+        }
 
         statusMenu.refresh()
         if permission.isTrusted {

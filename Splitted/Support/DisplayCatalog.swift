@@ -18,6 +18,12 @@ enum DisplayCatalog {
         }
     }
 
+    /// 全局坐标换成 AppKit 坐标，用来摆放 Splitted 自己的窗口（分区面板）。
+    static func appKitFrame(fromGlobal rect: CGRect) -> CGRect {
+        guard let primaryHeight = NSScreen.screens.first?.frame.height else { return rect }
+        return ScreenCoordinates.flip(rect, primaryDisplayHeight: primaryHeight)
+    }
+
     private static func uuid(of screen: NSScreen) -> String? {
         guard let number = screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber,
               let uuid = CGDisplayCreateUUIDFromDisplayID(number.uint32Value)?.takeRetainedValue() else { return nil }

@@ -1,8 +1,8 @@
 import AppKit
 import ApplicationServices
 
-/// 窗口跟踪（M2）和自动归位（M3）的组装：应用监听、辅助功能监听、对账、窗口登记、归位和吸附校验。
-/// 有辅助功能授权时运行。
+/// 窗口跟踪（M2）、自动归位（M3）和拖动吸附（M4）的组装：应用监听、辅助功能监听、对账、窗口登记、
+/// 归位、吸附校验和事件监听。有辅助功能授权时运行。
 @MainActor
 final class WindowTracker {
     let registry = WindowRegistry()
@@ -12,6 +12,11 @@ final class WindowTracker {
     var isAutoPlaceEnabled: () -> Bool {
         get { placer.isEnabled }
         set { placer.isEnabled = newValue }
+    }
+    /// 没有暂停。
+    var isDragSnapEnabled: () -> Bool {
+        get { drag.isEnabled }
+        set { drag.isEnabled = newValue }
     }
 
     private let hub = AXObserverHub()
@@ -23,6 +28,14 @@ final class WindowTracker {
     }
     private lazy var mover = WindowMover(registry: registry, mouse: mouse)
     private lazy var placer = AutoPlacer(registry: registry, hub: hub, mover: mover, layouts: layouts, mouse: mouse)
+    private lazy var drag = DragCoordinator(
+        registry: registry, hub: hub, mover: mover, layouts: layouts, mouse: mouse
+    ) { [weak self] in
+        self?.placer.reloadLayoutsIfChanged()
+    }
+    #if DEBUG
+    private lazy var debugCommands = DebugCommands(registry: registry, layouts: layouts, drag: drag)
+    #endif
     /// 跟踪开始时窗口列表里已有的窗口，包括其他桌面上和最小化的。不在其中的窗口才是新窗口。
     private var baseline: Set<CGWindowID> = []
     private var screenObserver: NSObjectProtocol?
@@ -60,7 +73,10 @@ final class WindowTracker {
             ])
         }
         placer.reloadLayoutsIfChanged()
-        mouse.start()
+        drag.start()
+        #if DEBUG
+        debugCommands.start()
+        #endif
         screenObserver = NotificationCenter.default.addObserver(
             forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main
         ) { [weak self] _ in
@@ -78,7 +94,10 @@ final class WindowTracker {
         workspace.stop()
         reconciler.stop()
         placer.reset()
-        mouse.stop()
+        drag.stop()
+        #if DEBUG
+        debugCommands.stop()
+        #endif
         hub.untrackAll()
         registry.removeAll()
         Diagnostics.record("tracking.stopped")

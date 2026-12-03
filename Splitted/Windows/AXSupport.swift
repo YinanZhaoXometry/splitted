@@ -112,6 +112,11 @@ enum WindowList {
         entries(CGWindowListCopyWindowInfo([.optionAll, .excludeDesktopElements], kCGNullWindowID))
     }
 
+    /// 当前桌面上可见的窗口，按从前到后的顺序。
+    static func onScreen() -> [WindowListEntry] {
+        entries(CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID))
+    }
+
     static func entry(for windowID: CGWindowID) -> WindowListEntry? {
         entries(CGWindowListCopyWindowInfo(.optionIncludingWindow, windowID)).first
     }
