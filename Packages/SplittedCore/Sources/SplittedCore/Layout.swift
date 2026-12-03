@@ -62,4 +62,19 @@ public struct LayoutsFile: Codable, Hashable, Sendable {
         self.schemaVersion = schemaVersion
         self.displays = displays
     }
+
+    public func layout(forDisplayKey key: String) -> Layout? {
+        displays.first { $0.displayKey == key }?.layout
+    }
+
+    /// 替换或新增这台显示器的布局；传 nil 删除。
+    public mutating func setLayout(_ layout: Layout?, forDisplayKey key: String) {
+        let index = displays.firstIndex { $0.displayKey == key }
+        switch (layout, index) {
+        case let (layout?, index?): displays[index].layout = layout
+        case let (layout?, nil): displays.append(DisplayLayout(displayKey: key, layout: layout))
+        case let (nil, index?): displays.remove(at: index)
+        case (nil, nil): break
+        }
+    }
 }
