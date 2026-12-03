@@ -130,11 +130,15 @@ public enum ZoneEngine {
 
     /// 窗口所在的显示器，以窗口中心点判断。中心点不在任何显示器上时返回 nil。
     public static func display(for windowFrame: CGRect, among displays: [DisplayGeometry]) -> DisplayGeometry? {
-        let center = CGPoint(x: windowFrame.midX, y: windowFrame.midY)
-        // 显示器首尾相接，用左闭右开的区间，避免中心点正好落在交界线上时两台都命中。
-        return displays.first {
-            center.x >= $0.frame.minX && center.x < $0.frame.maxX
-                && center.y >= $0.frame.minY && center.y < $0.frame.maxY
+        display(containing: CGPoint(x: windowFrame.midX, y: windowFrame.midY), among: displays)
+    }
+
+    /// 点所在的显示器，例如拖动时的光标。
+    public static func display(containing point: CGPoint, among displays: [DisplayGeometry]) -> DisplayGeometry? {
+        // 显示器首尾相接，用左闭右开的区间，避免点正好落在交界线上时两台都命中。
+        displays.first {
+            point.x >= $0.frame.minX && point.x < $0.frame.maxX
+                && point.y >= $0.frame.minY && point.y < $0.frame.maxY
         }
     }
 }
