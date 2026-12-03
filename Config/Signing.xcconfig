@@ -1,0 +1,19 @@
+// 辅助功能授权绑定在签名上：每次构建必须用同一个证书，否则授权会失效。
+// 详见 docs/architecture.md 7.7 和 README 的“从源码构建”。
+//
+// 默认使用 scripts/create-signing-certificate.sh 创建的自签名证书。
+// 想改用 Apple Development 证书，在本目录新建 Signing.local.xcconfig（已被 git 忽略），写入：
+//
+//     CODE_SIGN_STYLE = Automatic
+//     CODE_SIGN_IDENTITY = Apple Development
+//     DEVELOPMENT_TEAM = <你的 Team ID>
+
+CODE_SIGN_STYLE = Manual
+CODE_SIGN_IDENTITY = Splitted Development
+DEVELOPMENT_TEAM =
+
+// 自签名证书没有 Team ID，Hardened Runtime 的库校验会拒绝加载 App 自带的任何 dylib，
+// 所以 Debug 构建不拆出 Splitted.debug.dylib（代价是 SwiftUI 预览不可用）。
+ENABLE_DEBUG_DYLIB = NO
+
+#include? "Signing.local.xcconfig"

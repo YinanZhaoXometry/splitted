@@ -9,7 +9,13 @@
 ## 当前状态
 
 - **已完成**：产品与技术文档，已推送到公开仓库 [YinanZhaoXometry/splitted](https://github.com/YinanZhaoXometry/splitted)。
-- **未开始**：App 代码。仓库里还没有 Xcode 工程。
+- **M0 工程骨架已完成**（2026-12-03 验收：授权后重新编译三次，每次启动都检测到授权仍然有效）：
+  - `Splitted.xcodeproj`：菜单栏应用（`LSUIElement`）、Hardened Runtime、不启用沙盒、Swift 6、最低 macOS 15。`Splitted/` 是 Xcode 的同步文件夹，往里加文件不需要改工程文件。
+  - `Packages/SplittedCore`：布局数据模型（架构 4.1 里除 `Settings` 外的部分）和对应测试。
+  - 菜单栏：暂停 / 恢复和自动归位开关只改内存状态；编辑布局、设置、打开诊断日志先置灰，分别在 M5、M6、M2 实现。
+  - 权限引导：每秒检测授权，授权后自动关闭引导窗口；撤销后图标变成警告并重新弹出引导。窗口里附有 `tccutil reset` 的恢复说明。
+  - 签名：`Config/Signing.xcconfig` 默认用自签名证书“Splitted Development”（由 `scripts/create-signing-certificate.sh` 创建），本机可用 `Config/Signing.local.xcconfig` 改成 Apple Development 证书。
+- **下一步**：M1 核心逻辑，从 `ZoneEngine` 的单元测试开始。
 
 ## 已经确定的决策
 
@@ -51,6 +57,8 @@
 开发时需要注意：
 
 - 每次构建都要用同一个证书签名，否则辅助功能授权会失效，表现为“什么都不灵”。原因见 [架构 7.7](architecture.md#77-权限与签名s7)。
+- 自签名证书没有 Team ID，开着 Hardened Runtime 时 App 无法加载自带的 dylib，启动即退出。所以 `Config/Signing.xcconfig` 关掉了 `ENABLE_DEBUG_DYLIB`，SwiftUI 预览因此不可用；以后也不要往 App 里嵌入动态库或框架。
+- 第一次用自签名证书构建时，系统会询问 codesign 能否使用私钥，要选“始终允许”，否则每次构建都会卡在这个弹窗上。
 - 辅助功能调用不要放在主线程上，见 [架构 7.6](architecture.md#76-隔离无响应的应用s6)。
 - 坐标换算只在一处做，见 [架构 6.3](architecture.md#63-设置窗口位置windowmover)。
 
@@ -59,6 +67,7 @@
 | 事项 | 当前假设 |
 | --- | --- |
 | 产品名 | Splitted |
+| Bundle ID | `io.github.yinanzhaoxometry.splitted` |
 | 最低系统版本 | macOS 15 |
 | 文档语言 | 简体中文 |
 | 分区全满时叠放到优先级 1 是否总是合适 | 先这样做，用一段时间再评估 |
